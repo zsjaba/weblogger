@@ -1,0 +1,16 @@
+{
+    "max_file_size_mb": 1,
+    "check_interval_sec": 30,
+    "current_dir": "./logs/current",
+    "archive_dir": "./logs/archive",
+    "workers_count": 3,
+    "auth_mode": "whitelist",
+    "allowed_sources": [
+        "web-server-01",
+        "db-server-02",
+        "test",
+        "app-server-03"
+    ],
+    "jwt_secret": "",
+    "jwt_expiry_hours": 168
+}

@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Веб-сервис сбора и анализа журналов событий</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        margin: 0;
+        padding: 0;
+        background: #f5f5f5;
+        height: 100vh;
+        overflow: hidden;
+      }
+      .app {
+        display: flex;
+        height: 100vh;
+      }
+      /* Боковая панель */
+      .sidebar {
+        width: 320px;
+        background: white;
+        border-right: 1px solid #e0e0e0;
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+        flex-shrink: 0;
+      }
+      .sidebar-header {
+        padding: 20px;
+        border-bottom: 1px solid #eee;
+      }
+      .sidebar-header h1 {
+        font-size: 1.25rem;
+        margin: 0 0 5px 0;
+        color: #333;
+      }
+      .sidebar-header p {
+        font-size: 0.75rem;
+        color: #888;
+        margin: 0;
+      }
+      .filters {
+        padding: 20px;
+        flex: 1;
+      }
+      .filter-group {
+        margin-bottom: 20px;
+      }
+      .filter-group label {
+        display: block;
+        margin-bottom: 8px;
+        font-weight: 500;
+        color: #555;
+        font-size: 13px;
+      }
+      .filter-group input,
+      .filter-group select {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 14px;
+        background: white;
+      }
+      .filter-group select[multiple] {
+        height: auto;
+        min-height: 100px;
+      }
+      .filter-group input:focus,
+      .filter-group select:focus {
+        outline: none;
+        border-color: #007bff;
+      }
+      .button-group {
+        display: flex;
+        gap: 10px;
+        margin-top: 20px;
+      }
+      button {
+        background: #007bff;
+        color: white;
+        border: none;
+        padding: 10px 16px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 14px;
+        flex: 1;
+        transition: all 0.2s ease;
+      }
+      button:hover {
+        background: #0056b3;
+      }
+      .export-btn {
+        background: #28a745;
+      }
+      .export-btn:hover {
+        background: #1e7e34;
+      }
+      .reset-btn {
+        background: #6c757d;
+      }
+      .reset-btn:hover {
+        background: #5a6268;
+      }
+      .status-panel {
+        background: #f8f9fa;
+        padding: 12px 16px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+        font-size: 12px;
+      }
+      .status-item {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .status-item:last-child {
+        margin-bottom: 0;
+      }
+      .status-label {
+        font-weight: 500;
+        color: #555;
+      }
+      .status-value {
+          color: #333;
+          font-family: monospace;
+          font-size: 11px;
+          word-break: keep-all;
+          white-space: nowrap;
+      }
+      /* Основная область */
+      .main-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding: 20px;
+      }
+      .info-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 15px;
+        font-size: 13px;
+        color: #666;
+        flex-shrink: 0;
+      }
+      .total-info {
+        color: #333;
+        font-weight: 500;
+      }
+      .page-size-select {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .page-size-select select {
+        padding: 5px 10px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        font-size: 13px;
+      }
+      .table-wrapper {
+        flex: 1;
+        overflow: auto;
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+      }
+      th, td {
+        padding: 12px;
+        text-align: left;
+        border-bottom: 1px solid #eee;
+      }
+      th {
+        background: #f8f9fa;
+        font-weight: 600;
+        cursor: pointer;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      th:hover {
+        background: #e9ecef;
+      }
+      tr:hover {
+        background: #f8f9fa;
+      }
+      .level-ERROR { color: #dc3545; font-weight: bold; }
+      .level-WARNING { color: #fd7e14; }
+      .level-INFO { color: #28a745; }
+      .level-DEBUG { color: #6c757d; }
+      .loading {
+        text-align: center;
+        padding: 40px;
+        color: #666;
+      }
+      .message-truncate {
+        max-width: 400px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .message-truncate:hover {
+        white-space: normal;
+        word-wrap: break-word;
+      }
+      .pagination {
+        margin-top: 15px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+      }
+      .pagination button {
+        padding: 6px 12px;
+        background: white;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 13px;
+        color: #333;
+        flex: 0 0 auto;
+      }
+      .pagination button:hover {
+        background: #e9ecef;
+      }
+      .pagination button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .pagination .current-page {
+        background: #007bff;
+        color: white;
+        border-color: #007bff;
+      }
+      th:nth-child(1), td:nth-child(1) { width: 10%; }
+      th:nth-child(2), td:nth-child(2) { width: 18%; }
+      th:nth-child(3), td:nth-child(3) { width: 15%; }
+      th:nth-child(4), td:nth-child(4) { width: 57%; }
+
+      @media (max-width: 768px) {
+        .sidebar {
+          width: 260px;
+        }
+        th:nth-child(1), td:nth-child(1) { width: 15%; }
+        th:nth-child(2), td:nth-child(2) { width: 25%; }
+        th:nth-child(3), td:nth-child(3) { width: 20%; }
+        th:nth-child(4), td:nth-child(4) { width: 40%; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <!-- Боковая панель -->
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <h1>Журналы событий</h1>
+          <p>Сбор и анализ логов</p>
+        </div>
+        <div class="filters">
+          <div class="status-panel" id="statusPanel">
+            <div class="status-item">
+              <span class="status-label">Размер файла:</span>
+              <span class="status-value" id="fileSize">-</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Дисковое пространство:</span>
+              <span class="status-value" id="diskUsage">-</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Очередь сжатия:</span>
+              <span class="status-value" id="queueSize">-</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Последняя запись:</span>
+              <span class="status-value" id="lastTimestamp">-</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Режим:</span>
+              <span class="status-value" id="authMode">-</span>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <label>Начало периода</label>
+            <input type="datetime-local" id="startTime" />
+          </div>
+          <div class="filter-group">
+            <label>Конец периода</label>
+            <input type="datetime-local" id="endTime" />
+          </div>
+          <div class="filter-group">
+            <label>Уровни (Ctrl+Click)</label>
+            <select id="levels" multiple size="4">
+              <option value="ERROR">ERROR</option>
+              <option value="WARNING">WARNING</option>
+              <option value="INFO">INFO</option>
+              <option value="DEBUG">DEBUG</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label>Поиск по тексту</label>
+            <input type="text" id="searchText" placeholder="Введите текст..." />
+          </div>
+          <div class="button-group">
+            <button id="searchBtn">Найти</button>
+            <button id="exportBtn" class="export-btn">Экспорт</button>
+            <button id="resetBtn" class="reset-btn">Сброс</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Основная область -->
+      <div class="main-content">
+        <div class="info-bar">
+          <div class="total-info" id="totalInfo">Записей не найдено</div>
+          <div class="page-size-select">
+            <span>Показывать:</span>
+            <select id="pageSizeSelect">
+              <option value="100">100</option>
+              <option value="250">250</option>
+              <option value="500">500</option>
+              <option value="1000">1000</option>
+              <option value="-1">Все</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <div id="results">
+            <div class="loading">Заполните форму фильтрации и нажмите "Найти"</div>
+          </div>
+        </div>
+        <div class="pagination" id="pagination"></div>
+      </div>
+    </div>
+
+    <script>
+      let currentData = [];
+      let currentTotal = 0;
+      let currentPage = 1;
+      let currentPageSize = 100;
+      let currentFilterParams = null;
+      let currentSortBy = "";
+      let currentSortOrder = "asc";
+
+      async function loadStatus() {
+        try {
+          const resp = await fetch("/api/status");
+          const data = await resp.json();
+          document.getElementById("fileSize").textContent = formatBytes(data.current_file_size);
+          document.getElementById("authMode").textContent = data.auth_mode;
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
+      async function loadDiskUsage() {
+        try {
+          const resp = await fetch("/api/disk-usage");
+          const data = await resp.json();
+          const totalMB = data.total_size_mb.toFixed(2);
+          document.getElementById("diskUsage").textContent = `${totalMB} МБ`;
+        } catch (e) {
+          console.error(e);
+          document.getElementById("diskUsage").textContent = "Ошибка";
+        }
+      }
+
+      async function loadQueueSize() {
+        try {
+          const resp = await fetch("/api/queue-size");
+          const data = await resp.json();
+          document.getElementById("queueSize").textContent = data.queue_size;
+        } catch (e) {
+          console.error(e);
+          document.getElementById("queueSize").textContent = "Ошибка";
+        }
+      }
+
+      async function loadLastTimestamp() {
+        try {
+          const resp = await fetch("/api/last-timestamp");
+          const data = await resp.json();
+          let ts = data.last_timestamp;
+          if (ts && ts !== "Нет записей") {
+            ts = ts.replace("T", " ").substring(0, 19);
+          }
+          document.getElementById("lastTimestamp").textContent = ts || "Нет записей";
+        } catch (e) {
+          console.error(e);
+          document.getElementById("lastTimestamp").textContent = "Ошибка";
+        }
+      }
+
+      function formatBytes(bytes) {
+        if (bytes === 0) return "0 Б";
+        const k = 1024;
+        const sizes = ["Б", "КБ", "МБ", "ГБ"];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+      }
+
+      function formatTimestamp(ts) {
+        if (!ts) return "";
+        return ts.replace("T", " ").substring(0, 19);
+      }
+
+      function getLevelClass(level) {
+        return "level-" + level;
+      }
+
+      function escapeHtml(str) {
+        if (!str) return "";
+        return str.replace(/[&<>]/g, function(m) {
+          if (m === "&") return "&amp;";
+          if (m === "<") return "&lt;";
+          if (m === ">") return "&gt;";
+          return m;
+        });
+      }
+
+      function getSortIcon(column) {
+        if (currentSortBy !== column) return "⇅";
+        return currentSortOrder === "asc" ? "▲" : "▼";
+      }
+
+      function renderTable(data) {
+        if (!data || data.length === 0) {
+          document.getElementById("results").innerHTML = '<div class="loading">Записи не найдены</div>';
+          return;
+        }
+
+        let html = '<div style="overflow-x: auto;"><table><thead><tr>';
+        html += '<th data-sort="level" style="cursor: pointer;">Уровень ' + getSortIcon("level") + '</th>';
+        html += '<th data-sort="timestamp" style="cursor: pointer;">Время ' + getSortIcon("timestamp") + '</th>';
+        html += '<th data-sort="source" style="cursor: pointer;">Источник ' + getSortIcon("source") + '</th>';
+        html += '<th style="cursor: default;">Сообщение</th>';
+        html += '</thead><tbody>';
+
+        for (const entry of data) {
+          let message = escapeHtml(entry.message);
+          if (message.length > 100) {
+            message = '<span class="message-truncate" title="' + message + '">' + message.substring(0, 100) + "...</span>";
+          }
+          html += '<tr>';
+          html += `<td class="${getLevelClass(entry.level)}">${escapeHtml(entry.level)}</td>`;
+          html += `<td>${escapeHtml(formatTimestamp(entry.timestamp))}</td>`;
+          html += `<td>${escapeHtml(entry.source)}</td>`;
+          html += `<td>${message}</td>`;
+          html += '</tr>';
+        }
+        html += '</tbody></table></div>';
+        document.getElementById("results").innerHTML = html;
+
+        document.querySelectorAll("th[data-sort]").forEach((th) => {
+          th.addEventListener("click", () => {
+            const sortBy = th.getAttribute("data-sort");
+            if (currentSortBy === sortBy) {
+              currentSortOrder = currentSortOrder === "asc" ? "desc" : "asc";
+            } else {
+              currentSortBy = sortBy;
+              currentSortOrder = "asc";
+            }
+            performSearch(1);
+          });
+        });
+      }
+
+      function renderPagination(total, page, pageSize, totalPages) {
+        const paginationDiv = document.getElementById("pagination");
+        if (pageSize === -1 || totalPages <= 1) {
+          paginationDiv.innerHTML = "";
+          return;
+        }
+
+        let html = "";
+        html += `<button onclick="goToPage(1)" ${page === 1 ? "disabled" : ""}>&laquo;</button>`;
+        html += `<button onclick="goToPage(${page - 1})" ${page === 1 ? "disabled" : ""}>&lsaquo;</button>`;
+
+        let startPage = Math.max(1, page - 2);
+        let endPage = Math.min(totalPages, page + 2);
+
+        if (startPage > 1) {
+          html += `<button onclick="goToPage(1)">1</button>`;
+          if (startPage > 2) html += `<span style="padding: 0 5px;">...</span>`;
+        }
+
+        for (let i = startPage; i <= endPage; i++) {
+          if (i === page) {
+            html += `<button class="current-page" disabled>${i}</button>`;
+          } else {
+            html += `<button onclick="goToPage(${i})">${i}</button>`;
+          }
+        }
+
+        if (endPage < totalPages) {
+          if (endPage < totalPages - 1) html += `<span style="padding: 0 5px;">...</span>`;
+          html += `<button onclick="goToPage(${totalPages})">${totalPages}</button>`;
+        }
+
+        html += `<button onclick="goToPage(${page + 1})" ${page === totalPages ? "disabled" : ""}>&rsaquo;</button>`;
+        html += `<button onclick="goToPage(${totalPages})" ${page === totalPages ? "disabled" : ""}>&raquo;</button>`;
+
+        paginationDiv.innerHTML = html;
+      }
+
+      function goToPage(page) {
+        if (currentFilterParams) {
+          currentPage = page;
+          performSearch(currentPage);
+        }
+      }
+
+      async function performSearch(page = 1) {
+        const startTime = document.getElementById("startTime").value;
+        const endTime = document.getElementById("endTime").value;
+        const levelsSelect = document.getElementById("levels");
+        const levels = Array.from(levelsSelect.selectedOptions).map(opt => opt.value);
+        const searchText = document.getElementById("searchText").value;
+
+        if (!startTime || !endTime) {
+          alert("Укажите начало и конец периода");
+          return;
+        }
+
+        currentPage = page;
+        currentPageSize = parseInt(document.getElementById("pageSizeSelect").value);
+        currentFilterParams = {
+          start_time: startTime + ":00Z",
+          end_time: endTime + ":00Z",
+          levels: levels,
+          search_text: searchText,
+        };
+
+        document.getElementById("results").innerHTML = '<div class="loading">Поиск...</div>';
+        document.getElementById("pagination").innerHTML = "";
+        document.getElementById("totalInfo").textContent = "Поиск...";
+
+        let url = `/api/filter?page=${currentPage}&page_size=${currentPageSize}`;
+        if (currentSortBy) {
+          url += `&sort_by=${currentSortBy}&sort_order=${currentSortOrder}`;
+        }
+
+        try {
+          const resp = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(currentFilterParams),
+          });
+
+          if (!resp.ok) {
+            const errorText = await resp.text();
+            let errorMessage = `Ошибка ${resp.status}`;
+            if (resp.status === 400) {
+              errorMessage = errorText || "Неверный формат запроса. Проверьте даты";
+            } else if (resp.status === 500) {
+              errorMessage = "Внутренняя ошибка сервера";
+            }
+            document.getElementById("results").innerHTML = `<div class="loading" style="color: #dc3545;">${errorMessage}</div>`;
+            document.getElementById("totalInfo").textContent = "Ошибка";
+            console.error("Ошибка сервера:", resp.status, errorText);
+            return;
+          }
+
+          const result = await resp.json();
+          let data, total, pageNum, pageSize, totalPages;
+
+          if (Array.isArray(result)) {
+            data = result;
+            total = result.length;
+            pageNum = 1;
+            pageSize = total;
+            totalPages = 1;
+          } else {
+            data = result.data || [];
+            total = result.total || 0;
+            pageNum = result.page || 1;
+            pageSize = result.page_size || currentPageSize;
+            totalPages = result.total_pages || 1;
+            if (result.sort_by) currentSortBy = result.sort_by;
+            if (result.sort_order) currentSortOrder = result.sort_order;
+          }
+
+          currentData = data;
+          currentTotal = total;
+          renderTable(data);
+
+          if (totalPages > 1) {
+            document.getElementById("totalInfo").textContent = `Найдено ${total} записей (стр. ${pageNum} из ${totalPages})`;
+            renderPagination(total, pageNum, pageSize, totalPages);
+          } else {
+            document.getElementById("totalInfo").textContent = `Найдено ${total} записей`;
+            document.getElementById("pagination").innerHTML = "";
+          }
+        } catch (e) {
+          console.error(e);
+          document.getElementById("results").innerHTML = '<div class="loading" style="color: #dc3545;">Ошибка соединения с сервером</div>';
+          document.getElementById("totalInfo").textContent = "Ошибка соединения";
+          document.getElementById("pagination").innerHTML = "";
+        }
+      }
+
+      async function exportData() {
+        if (!currentFilterParams) {
+          alert("Сначала выполните поиск");
+          return;
+        }
+        try {
+          const resp = await fetch("/api/export", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(currentFilterParams),
+          });
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `logs_export_${new Date().toISOString().slice(0, 19)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        } catch (e) {
+          console.error(e);
+          alert("Ошибка экспорта");
+        }
+      }
+
+      function setDefaultDates() {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        
+        const startDateTime = `${year}-${month}-${day}T00:00`;
+        const endDateTime = `${year}-${month}-${day}T23:59`;
+        
+        document.getElementById("startTime").value = startDateTime;
+        document.getElementById("endTime").value = endDateTime;
+      }
+
+      function resetFilters() {
+        setDefaultDates();
+        document.getElementById("levels").selectedIndex = -1;
+        document.getElementById("searchText").value = "";
+        currentSortBy = "";
+        currentSortOrder = "asc";
+        currentPage = 1;
+        currentPageSize = 100;
+        document.getElementById("pageSizeSelect").value = "100";
+        performSearch(1);
+      }
+
+      document.getElementById("searchBtn").addEventListener("click", () => performSearch(1));
+      document.getElementById("exportBtn").addEventListener("click", exportData);
+      document.getElementById("resetBtn").addEventListener("click", resetFilters);
+      document.getElementById("pageSizeSelect").addEventListener("change", () => {
+        if (currentFilterParams) performSearch(1);
+      });
+      document.getElementById("searchText").addEventListener("keypress", (e) => {
+        if (e.key === "Enter") performSearch(1);
+      });
+
+      setDefaultDates();
+      loadStatus();
+      loadDiskUsage();
+      loadQueueSize();
+      loadLastTimestamp();
+      setInterval(() => {
+        loadStatus();
+        loadDiskUsage();
+        loadQueueSize();
+        loadLastTimestamp();
+      }, 30000);
+    </script>
+  </body>
+</html>
+```
