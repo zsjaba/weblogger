@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"html/template"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/valyala/fasthttp"
 )
 
 type FilterRequest struct {
@@ -30,43 +31,38 @@ type LogEntry struct {
 	Fields    map[string]interface{} `json:"fields,omitempty"`
 }
 
-func handleIndex(w http.ResponseWriter, r *http.Request) {
+func handleIndex(ctx *fasthttp.RequestCtx) {
 	tmpl, err := template.ParseFiles("templates/index.html")
 	if err != nil {
-		http.Error(w, "Ошибка загрузки шаблона", http.StatusInternalServerError)
+		ctx.Error("Ошибка загрузки шаблона", fasthttp.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	tmpl.Execute(w, nil)
+	ctx.SetContentType("text/html; charset=utf-8")
+	if err := tmpl.Execute(ctx, nil); err != nil {
+		log.Printf("[ERROR] Ошибка выполнения шаблона: %v", err)
+	}
 }
 
-func handleLogs(w http.ResponseWriter, r *http.Request) {
+func handleLogs(ctx *fasthttp.RequestCtx) {
 	log.Printf("[DEBUG] === НАЧАЛО ОБРАБОТКИ ЛОГА ===")
-	log.Printf("[DEBUG] Метод: %s", r.Method)
-	log.Printf("[DEBUG] Content-Length: %d", r.ContentLength)
-	log.Printf("[DEBUG] RemoteAddr: %s", r.RemoteAddr)
+	log.Printf("[DEBUG] Метод: %s", ctx.Method())
+	log.Printf("[DEBUG] Content-Length: %d", len(ctx.PostBody()))
+	log.Printf("[DEBUG] RemoteAddr: %s", ctx.RemoteAddr())
 
-	if r.Method != http.MethodPost {
-		log.Printf("[DEBUG] ОШИБКА: метод не POST, а %s", r.Method)
-		http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+	if !ctx.IsPost() {
+		log.Printf("[DEBUG] ОШИБКА: метод не POST, а %s", ctx.Method())
+		ctx.Error("Метод не поддерживается", fasthttp.StatusMethodNotAllowed)
 		return
 	}
 
-	body := make([]byte, r.ContentLength)
-	n, err := r.Body.Read(body)
-	log.Printf("[DEBUG] Прочитано байт: %d", n)
-	if err != nil && err.Error() != "EOF" {
-		log.Printf("[DEBUG] ОШИБКА чтения тела: %v", err)
-	}
-	defer r.Body.Close()
-
+	body := ctx.PostBody()
 	log.Printf("[DEBUG] Тело запроса (первые 500 байт): %s", string(body[:min(len(body), 500)]))
 
 	// Проверка валидности JSON
 	var testJson interface{}
 	if err := json.Unmarshal(body, &testJson); err != nil {
 		log.Printf("[DEBUG] ОШИБКА: тело не является валидным JSON: %v", err)
-		http.Error(w, "Неверный формат JSON", http.StatusBadRequest)
+		ctx.Error("Неверный формат JSON", fasthttp.StatusBadRequest)
 		return
 	}
 	log.Printf("[DEBUG] JSON валиден")
@@ -75,17 +71,15 @@ func handleLogs(w http.ResponseWriter, r *http.Request) {
 	isArray := len(body) > 0 && body[0] == '['
 	log.Printf("[DEBUG] Это массив? %v", isArray)
 
-	// ВАЖНО: Разбиваем массив на отдельные объекты
 	if isArray {
 		var entries []LogEntry
 		if err := json.Unmarshal(body, &entries); err != nil {
 			log.Printf("[DEBUG] ОШИБКА распарса массива: %v", err)
-			http.Error(w, "Неверный формат массива JSON", http.StatusBadRequest)
+			ctx.Error("Неверный формат массива JSON", fasthttp.StatusBadRequest)
 			return
 		}
 		log.Printf("[DEBUG] Получен массив из %d объектов", len(entries))
 
-		// Проверка авторизации для первого элемента (можно для всех, но это накладно)
 		if config.AuthMode == "whitelist" && len(entries) > 0 {
 			allowed := false
 			for _, src := range config.AllowedSources {
@@ -96,12 +90,11 @@ func handleLogs(w http.ResponseWriter, r *http.Request) {
 			}
 			if !allowed {
 				log.Printf("[DEBUG] ОТКЛОНЕНО: источник '%s' не в белом списке", entries[0].Source)
-				http.Error(w, "Источник не авторизован", http.StatusForbidden)
+				ctx.Error("Источник не авторизован", fasthttp.StatusForbidden)
 				return
 			}
 		}
 
-		// Добавляем КАЖДЫЙ объект отдельно
 		for i, entry := range entries {
 			entryBody, err := json.Marshal(entry)
 			if err != nil {
@@ -111,16 +104,15 @@ func handleLogs(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[DEBUG] Добавляю объект %d: %s", i, string(entryBody))
 			if err := writeBuffer.Append(entryBody); err != nil {
 				log.Printf("[DEBUG] ОШИБКА добавления объекта %d: %v", i, err)
-				http.Error(w, "Ошибка записи", http.StatusInternalServerError)
+				ctx.Error("Ошибка записи", fasthttp.StatusInternalServerError)
 				return
 			}
 		}
 	} else {
-		// Одиночный объект
 		var entry LogEntry
 		if err := json.Unmarshal(body, &entry); err != nil {
 			log.Printf("[DEBUG] ОШИБКА: не удалось распарсить как объект: %v", err)
-			http.Error(w, "Неверный формат JSON", http.StatusBadRequest)
+			ctx.Error("Неверный формат JSON", fasthttp.StatusBadRequest)
 			return
 		}
 
@@ -134,7 +126,7 @@ func handleLogs(w http.ResponseWriter, r *http.Request) {
 			}
 			if !allowed {
 				log.Printf("[DEBUG] ОТКЛОНЕНО: источник '%s' не в белом списке", entry.Source)
-				http.Error(w, "Источник не авторизован", http.StatusForbidden)
+				ctx.Error("Источник не авторизован", fasthttp.StatusForbidden)
 				return
 			}
 		}
@@ -142,51 +134,51 @@ func handleLogs(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[DEBUG] Добавляю одиночный объект: %s", string(body))
 		if err := writeBuffer.Append(body); err != nil {
 			log.Printf("[DEBUG] ОШИБКА добавления: %v", err)
-			http.Error(w, "Ошибка записи", http.StatusInternalServerError)
+			ctx.Error("Ошибка записи", fasthttp.StatusInternalServerError)
 			return
 		}
 	}
 
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok"}`))
+	ctx.SetStatusCode(fasthttp.StatusOK)
+	ctx.Write([]byte(`{"status":"ok"}`))
 	log.Printf("[DEBUG] === ЛОГ УСПЕШНО ПРИНЯТ ===")
 }
 
-func handleFilter(w http.ResponseWriter, r *http.Request) {
+func handleFilter(ctx *fasthttp.RequestCtx) {
 	startTimeAll := time.Now()
 
-	if r.Method != http.MethodPost {
-		http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+	if !ctx.IsPost() {
+		ctx.Error("Метод не поддерживается", fasthttp.StatusMethodNotAllowed)
 		return
 	}
 
 	var req FilterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		log.Printf("[ОШИБКА] Неверный формат запроса: %v, IP: %s", err, r.RemoteAddr)
-		http.Error(w, "Неверный формат запроса", http.StatusBadRequest)
+	if err := json.Unmarshal(ctx.PostBody(), &req); err != nil {
+		log.Printf("[ОШИБКА] Неверный формат запроса: %v, IP: %s", err, ctx.RemoteAddr())
+		ctx.Error("Неверный формат запроса", fasthttp.StatusBadRequest)
 		return
 	}
 
 	startTime, err := time.Parse(time.RFC3339, req.StartTime)
 	if err != nil {
-		msg := fmt.Sprintf("Неверный формат start_time: %s. Ожидается формат RFC3339 (например, 2025-01-15T10:30:00Z)", req.StartTime)
-		log.Printf("[ОШИБКА] %s, IP: %s", msg, r.RemoteAddr)
-		http.Error(w, msg, http.StatusBadRequest)
+		msg := fmt.Sprintf("Неверный формат start_time: %s. Ожидается формат RFC3339", req.StartTime)
+		log.Printf("[ОШИБКА] %s, IP: %s", msg, ctx.RemoteAddr())
+		ctx.Error(msg, fasthttp.StatusBadRequest)
 		return
 	}
 
 	endTime, err := time.Parse(time.RFC3339, req.EndTime)
 	if err != nil {
-		msg := fmt.Sprintf("Неверный формат end_time: %s. Ожидается формат RFC3339 (например, 2025-01-15T10:30:00Z)", req.EndTime)
-		log.Printf("[ОШИБКА] %s, IP: %s", msg, r.RemoteAddr)
-		http.Error(w, msg, http.StatusBadRequest)
+		msg := fmt.Sprintf("Неверный формат end_time: %s. Ожидается формат RFC3339", req.EndTime)
+		log.Printf("[ОШИБКА] %s, IP: %s", msg, ctx.RemoteAddr())
+		ctx.Error(msg, fasthttp.StatusBadRequest)
 		return
 	}
 
 	if startTime.After(endTime) {
 		msg := fmt.Sprintf("Начало периода (%s) не может быть позже окончания периода (%s)", req.StartTime, req.EndTime)
-		log.Printf("[ОШИБКА] %s, IP: %s", msg, r.RemoteAddr)
-		http.Error(w, msg, http.StatusBadRequest)
+		log.Printf("[ОШИБКА] %s, IP: %s", msg, ctx.RemoteAddr())
+		ctx.Error(msg, fasthttp.StatusBadRequest)
 		return
 	}
 
@@ -197,8 +189,8 @@ func handleFilter(w http.ResponseWriter, r *http.Request) {
 
 	entries, err := searchLogs(startTime, endTime, levelMap, req.SearchText)
 	if err != nil {
-		log.Printf("[ОШИБКА] Поиск логов: %v, IP: %s", err, r.RemoteAddr)
-		http.Error(w, "Ошибка выполнения поиска", http.StatusInternalServerError)
+		log.Printf("[ОШИБКА] Поиск логов: %v, IP: %s", err, ctx.RemoteAddr())
+		ctx.Error("Ошибка выполнения поиска", fasthttp.StatusInternalServerError)
 		return
 	}
 
@@ -214,16 +206,16 @@ func handleFilter(w http.ResponseWriter, r *http.Request) {
 	// Параметры пагинации и сортировки
 	page := 1
 	pageSize := 100
-	sortBy := r.URL.Query().Get("sort_by")
-	sortOrder := r.URL.Query().Get("sort_order")
+	sortBy := string(ctx.QueryArgs().Peek("sort_by"))
+	sortOrder := string(ctx.QueryArgs().Peek("sort_order"))
 	if sortOrder == "" {
 		sortOrder = "desc"
 	}
 
-	if p := r.URL.Query().Get("page"); p != "" {
+	if p := string(ctx.QueryArgs().Peek("page")); p != "" {
 		fmt.Sscanf(p, "%d", &page)
 	}
-	if ps := r.URL.Query().Get("page_size"); ps != "" {
+	if ps := string(ctx.QueryArgs().Peek("page_size")); ps != "" {
 		fmt.Sscanf(ps, "%d", &pageSize)
 	}
 	if page < 1 {
@@ -275,7 +267,7 @@ func handleFilter(w http.ResponseWriter, r *http.Request) {
 		}
 
 		log.Printf("[ПОИСК] IP: %s, интервал: %s - %s, уровни: %v, текст: \"%s\", найдено: %d, страница: 1/1, сортировка: %s %s, время: %.3f сек",
-			r.RemoteAddr,
+			ctx.RemoteAddr(),
 			req.StartTime,
 			req.EndTime,
 			req.Levels,
@@ -286,12 +278,11 @@ func handleFilter(w http.ResponseWriter, r *http.Request) {
 			duration.Seconds(),
 		)
 
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		json.NewEncoder(w).Encode(response)
+		ctx.SetContentType("application/json; charset=utf-8")
+		json.NewEncoder(ctx).Encode(response)
 		return
 	}
 
-	// Ограничения для pageSize
 	if pageSize < 1 {
 		pageSize = 100
 	}
@@ -332,7 +323,7 @@ func handleFilter(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("[ПОИСК] IP: %s, интервал: %s - %s, уровни: %v, текст: \"%s\", найдено: %d, страница: %d/%d, сортировка: %s %s, время: %.3f сек",
-		r.RemoteAddr,
+		ctx.RemoteAddr(),
 		req.StartTime,
 		req.EndTime,
 		req.Levels,
@@ -345,10 +336,11 @@ func handleFilter(w http.ResponseWriter, r *http.Request) {
 		duration.Seconds(),
 	)
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(response)
+	ctx.SetContentType("application/json; charset=utf-8")
+	json.NewEncoder(ctx).Encode(response)
 }
-func handleStatus(w http.ResponseWriter, r *http.Request) {
+
+func handleStatus(ctx *fasthttp.RequestCtx) {
 	meta := writeBuffer.GetMeta()
 	status := map[string]interface{}{
 		"current_file_size":     meta.CurrentSize,
@@ -360,50 +352,50 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		"auth_mode":             config.AuthMode,
 	}
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(status)
+	ctx.SetContentType("application/json; charset=utf-8")
+	json.NewEncoder(ctx).Encode(status)
 }
 
-func handleListArchives(w http.ResponseWriter, r *http.Request) {
+func handleListArchives(ctx *fasthttp.RequestCtx) {
 	indexPath := filepath.Join(config.ArchiveDir, "index.json")
 	data, err := os.ReadFile(indexPath)
 	if err != nil {
-		http.Error(w, "Ошибка чтения индекса", http.StatusInternalServerError)
+		ctx.Error("Ошибка чтения индекса", fasthttp.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Write(data)
+	ctx.SetContentType("application/json; charset=utf-8")
+	ctx.Write(data)
 }
 
-func handleExport(w http.ResponseWriter, r *http.Request) {
+func handleExport(ctx *fasthttp.RequestCtx) {
 	startTimeAll := time.Now()
 
-	if r.Method != http.MethodPost {
-		http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+	if !ctx.IsPost() {
+		ctx.Error("Метод не поддерживается", fasthttp.StatusMethodNotAllowed)
 		return
 	}
 
 	var req FilterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Неверный формат запроса", http.StatusBadRequest)
+	if err := json.Unmarshal(ctx.PostBody(), &req); err != nil {
+		ctx.Error("Неверный формат запроса", fasthttp.StatusBadRequest)
 		return
 	}
 
 	startTime, err := time.Parse(time.RFC3339, req.StartTime)
 	if err != nil {
-		http.Error(w, "Неверный формат start_time", http.StatusBadRequest)
+		ctx.Error("Неверный формат start_time", fasthttp.StatusBadRequest)
 		return
 	}
 
 	endTime, err := time.Parse(time.RFC3339, req.EndTime)
 	if err != nil {
-		http.Error(w, "Неверный формат end_time", http.StatusBadRequest)
+		ctx.Error("Неверный формат end_time", fasthttp.StatusBadRequest)
 		return
 	}
 
 	if startTime.After(endTime) {
-		http.Error(w, "start_time не может быть позже end_time", http.StatusBadRequest)
+		ctx.Error("start_time не может быть позже end_time", fasthttp.StatusBadRequest)
 		return
 	}
 
@@ -414,16 +406,15 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 
 	entries, err := searchLogs(startTime, endTime, levelMap, req.SearchText)
 	if err != nil {
-		log.Printf("[ОШИБКА] Экспорт логов: %v, IP: %s", err, r.RemoteAddr)
-		http.Error(w, "Ошибка экспорта", http.StatusInternalServerError)
+		log.Printf("[ОШИБКА] Экспорт логов: %v, IP: %s", err, ctx.RemoteAddr())
+		ctx.Error("Ошибка экспорта", fasthttp.StatusInternalServerError)
 		return
 	}
 
 	duration := time.Since(startTimeAll)
 
-	// Логируем экспорт
 	log.Printf("[ЭКСПОРТ] IP: %s, интервал: %s - %s, уровни: %v, текст: \"%s\", экспортировано: %d, время: %.3f сек",
-		r.RemoteAddr,
+		ctx.RemoteAddr(),
 		req.StartTime,
 		req.EndTime,
 		req.Levels,
@@ -432,9 +423,57 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 		duration.Seconds(),
 	)
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", "attachment; filename=export.json")
-	json.NewEncoder(w).Encode(entries)
+	ctx.SetContentType("application/json; charset=utf-8")
+	ctx.Response.Header.Set("Content-Disposition", "attachment; filename=export.json")
+	json.NewEncoder(ctx).Encode(entries)
+}
+
+func handleDiskUsage(ctx *fasthttp.RequestCtx) {
+	var totalSize int64 = 0
+
+	currentSize := getDirSize(config.CurrentDir)
+	archiveSize := getDirSize(config.ArchiveDir)
+	totalSize = currentSize + archiveSize
+
+	response := map[string]interface{}{
+		"current_dir_size": currentSize,
+		"archive_dir_size": archiveSize,
+		"total_size":       totalSize,
+		"total_size_mb":    float64(totalSize) / (1024 * 1024),
+	}
+
+	ctx.SetContentType("application/json; charset=utf-8")
+	json.NewEncoder(ctx).Encode(response)
+}
+
+func handleQueueSize(ctx *fasthttp.RequestCtx) {
+	queueSize := len(compressQueue)
+
+	response := map[string]interface{}{
+		"queue_size": queueSize,
+	}
+
+	ctx.SetContentType("application/json; charset=utf-8")
+	json.NewEncoder(ctx).Encode(response)
+}
+
+func handleLastTimestamp(ctx *fasthttp.RequestCtx) {
+	meta := writeBuffer.GetMeta()
+	lastTs := meta.LastTimestamp
+	if lastTs == "" {
+		lastTs = "Нет записей"
+	} else {
+		if t, err := time.Parse(time.RFC3339, lastTs); err == nil {
+			lastTs = t.Format("2006-01-02 15:04:05")
+		}
+	}
+
+	response := map[string]interface{}{
+		"last_timestamp": lastTs,
+	}
+
+	ctx.SetContentType("application/json; charset=utf-8")
+	json.NewEncoder(ctx).Encode(response)
 }
 
 func searchLogs(start, end time.Time, levels map[string]bool, searchText string) ([]LogEntry, error) {
@@ -550,62 +589,6 @@ func readArchiveWithFilter(archivePath string, start, end time.Time, levels map[
 
 	return results, nil
 }
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-func handleDiskUsage(w http.ResponseWriter, r *http.Request) {
-	var totalSize int64 = 0
-
-	// Размер директории current
-	currentSize := getDirSize(config.CurrentDir)
-	// Размер директории archive
-	archiveSize := getDirSize(config.ArchiveDir)
-	totalSize = currentSize + archiveSize
-
-	response := map[string]interface{}{
-		"current_dir_size": currentSize,
-		"archive_dir_size": archiveSize,
-		"total_size":       totalSize,
-		"total_size_mb":    float64(totalSize) / (1024 * 1024),
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(response)
-}
-
-func handleQueueSize(w http.ResponseWriter, r *http.Request) {
-	queueSize := len(compressQueue)
-
-	response := map[string]interface{}{
-		"queue_size": queueSize,
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(response)
-}
-
-func handleLastTimestamp(w http.ResponseWriter, r *http.Request) {
-	meta := writeBuffer.GetMeta()
-	lastTs := meta.LastTimestamp
-	if lastTs == "" {
-		lastTs = "Нет записей"
-	} else {
-		// Форматируем для читаемого отображения
-		if t, err := time.Parse(time.RFC3339, lastTs); err == nil {
-			lastTs = t.Format("2006-01-02 15:04:05")
-		}
-	}
-
-	response := map[string]interface{}{
-		"last_timestamp": lastTs,
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(response)
-}
 
 func getDirSize(path string) int64 {
 	var size int64 = 0
@@ -622,4 +605,11 @@ func getDirSize(path string) int64 {
 		return 0
 	}
 	return size
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

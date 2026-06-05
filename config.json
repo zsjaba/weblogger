@@ -10,7 +10,5 @@
         "db-server-02",
         "test",
         "app-server-03"
-    ],
-    "jwt_secret": "",
-    "jwt_expiry_hours": 168
+    ]
 }

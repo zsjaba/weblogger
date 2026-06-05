@@ -21,7 +21,6 @@
         display: flex;
         height: 100vh;
       }
-      /* Боковая панель */
       .sidebar {
         width: 320px;
         background: white;
@@ -102,12 +101,6 @@
       .export-btn:hover {
         background: #1e7e34;
       }
-      .reset-btn {
-        background: #6c757d;
-      }
-      .reset-btn:hover {
-        background: #5a6268;
-      }
       .status-panel {
         background: #f8f9fa;
         padding: 12px 16px;
@@ -128,13 +121,12 @@
         color: #555;
       }
       .status-value {
-          color: #333;
-          font-family: monospace;
-          font-size: 11px;
-          word-break: keep-all;
-          white-space: nowrap;
+        color: #333;
+        font-family: monospace;
+        font-size: 11px;
+        word-break: keep-all;
+        white-space: nowrap;
       }
-      /* Основная область */
       .main-content {
         flex: 1;
         display: flex;
@@ -265,7 +257,6 @@
   </head>
   <body>
     <div class="app">
-      <!-- Боковая панель -->
       <div class="sidebar">
         <div class="sidebar-header">
           <h1>Журналы событий</h1>
@@ -319,12 +310,10 @@
           <div class="button-group">
             <button id="searchBtn">Найти</button>
             <button id="exportBtn" class="export-btn">Экспорт</button>
-            <button id="resetBtn" class="reset-btn">Сброс</button>
           </div>
         </div>
       </div>
 
-      <!-- Основная область -->
       <div class="main-content">
         <div class="info-bar">
           <div class="total-info" id="totalInfo">Записей не найдено</div>
@@ -651,21 +640,8 @@
         document.getElementById("endTime").value = endDateTime;
       }
 
-      function resetFilters() {
-        setDefaultDates();
-        document.getElementById("levels").selectedIndex = -1;
-        document.getElementById("searchText").value = "";
-        currentSortBy = "";
-        currentSortOrder = "asc";
-        currentPage = 1;
-        currentPageSize = 100;
-        document.getElementById("pageSizeSelect").value = "100";
-        performSearch(1);
-      }
-
       document.getElementById("searchBtn").addEventListener("click", () => performSearch(1));
       document.getElementById("exportBtn").addEventListener("click", exportData);
-      document.getElementById("resetBtn").addEventListener("click", resetFilters);
       document.getElementById("pageSizeSelect").addEventListener("change", () => {
         if (currentFilterParams) performSearch(1);
       });
@@ -687,4 +663,3 @@
     </script>
   </body>
 </html>
-```

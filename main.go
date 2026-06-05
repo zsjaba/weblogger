@@ -2,11 +2,12 @@ package main
 
 import (
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/valyala/fasthttp"
 )
 
 var (
@@ -32,21 +33,43 @@ func main() {
 	go startRotatorTicker()
 	go handleSignals()
 
-	http.HandleFunc("/", handleIndex)
-	http.HandleFunc("/api/logs", handleLogs)
-	http.HandleFunc("/api/filter", handleFilter)
-	http.HandleFunc("/api/status", handleStatus)
-	http.HandleFunc("/api/archives", handleListArchives)
-	http.HandleFunc("/api/export", handleExport)
-	http.HandleFunc("/api/disk-usage", handleDiskUsage)
-	http.HandleFunc("/api/queue-size", handleQueueSize)
-	http.HandleFunc("/api/last-timestamp", handleLastTimestamp)
+	// Настройка маршрутов с fasthttp
+	router := func(ctx *fasthttp.RequestCtx) {
+		path := string(ctx.Path())
+		switch {
+		case path == "/" && ctx.IsGet():
+			handleIndex(ctx)
+		case path == "/api/logs" && ctx.IsPost():
+			handleLogs(ctx)
+		case path == "/api/filter" && ctx.IsPost():
+			handleFilter(ctx)
+		case path == "/api/status" && ctx.IsGet():
+			handleStatus(ctx)
+		case path == "/api/archives" && ctx.IsGet():
+			handleListArchives(ctx)
+		case path == "/api/export" && ctx.IsPost():
+			handleExport(ctx)
+		case path == "/api/disk-usage" && ctx.IsGet():
+			handleDiskUsage(ctx)
+		case path == "/api/queue-size" && ctx.IsGet():
+			handleQueueSize(ctx)
+		case path == "/api/last-timestamp" && ctx.IsGet():
+			handleLastTimestamp(ctx)
+		default:
+			ctx.Error("Not Found", fasthttp.StatusNotFound)
+		}
+	}
+
+	server := &fasthttp.Server{
+		Handler: router,
+		Name:    "weblogger",
+	}
 
 	log.Printf("HTTP-сервер запущен на порту 8080")
 	log.Printf("Директория активных логов: %s", config.CurrentDir)
 	log.Printf("Директория архивов: %s", config.ArchiveDir)
 
-	if err := http.ListenAndServe(":8080", nil); err != nil {
+	if err := server.ListenAndServe(":8080"); err != nil {
 		log.Fatalf("Ошибка запуска сервера: %v", err)
 	}
 }
