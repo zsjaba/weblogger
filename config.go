@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 )
 
@@ -14,11 +15,51 @@ type Config struct {
 	WorkersCount     int      `json:"workers_count"`
 	AuthMode         string   `json:"auth_mode"`
 	AllowedSources   []string `json:"allowed_sources"`
-	JWTSecret        string   `json:"jwt_secret"`
-	JWTExpiryHours   int      `json:"jwt_expiry_hours"`
+}
+
+// DefaultConfig возвращает конфигурацию со значениями по умолчанию
+func DefaultConfig() *Config {
+	return &Config{
+		MaxFileSizeMB:    100,
+		CheckIntervalSec: 30,
+		CurrentDir:       "./logs/current",
+		ArchiveDir:       "./logs/archive",
+		WorkersCount:     3,
+		AuthMode:         "whitelist",
+		AllowedSources: []string{
+			"web-server-01",
+			"db-server-02",
+			"app-server-03",
+		},
+	}
+}
+
+// SaveConfig сохраняет конфигурацию в файл
+func (c *Config) SaveConfig(path string) error {
+	data, err := json.MarshalIndent(c, "", "    ")
+	if err != nil {
+		return fmt.Errorf("ошибка маршалинга конфигурации: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return fmt.Errorf("ошибка записи конфигурационного файла: %w", err)
+	}
+	return nil
 }
 
 func LoadConfig(path string) (*Config, error) {
+	// Проверяем, существует ли файл
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		// Файла нет — создаём конфигурацию по умолчанию
+		log.Printf("[CONFIG] Файл конфигурации %s не найден, создаю со значениями по умолчанию", path)
+		defaultConfig := DefaultConfig()
+		if err := defaultConfig.SaveConfig(path); err != nil {
+			return nil, fmt.Errorf("не удалось создать конфигурационный файл: %w", err)
+		}
+		log.Printf("[CONFIG] Создан файл конфигурации: %s", path)
+		return defaultConfig, nil
+	}
+
+	// Файл существует — читаем
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось открыть конфигурационный файл: %w", err)
@@ -28,13 +69,20 @@ func LoadConfig(path string) (*Config, error) {
 	var config Config
 	decoder := json.NewDecoder(file)
 	if err := decoder.Decode(&config); err != nil {
-		return nil, fmt.Errorf("ошибка парсинга конфигурации: %w", err)
+		// Если файл повреждён, логируем ошибку и создаём новый
+		log.Printf("[CONFIG] Ошибка парсинга конфигурации: %v, создаю новый файл со значениями по умолчанию", err)
+		defaultConfig := DefaultConfig()
+		if err := defaultConfig.SaveConfig(path); err != nil {
+			return nil, fmt.Errorf("не удалось создать конфигурационный файл: %w", err)
+		}
+		return defaultConfig, nil
 	}
 
 	if err := ValidateConfig(&config); err != nil {
 		return nil, err
 	}
 
+	log.Printf("[CONFIG] Конфигурация загружена из файла: %s", path)
 	return &config, nil
 }
 
@@ -56,9 +104,6 @@ func ValidateConfig(c *Config) error {
 	}
 	if c.AuthMode == "" {
 		c.AuthMode = "none"
-	}
-	if c.JWTExpiryHours <= 0 {
-		c.JWTExpiryHours = 168
 	}
 
 	if err := os.MkdirAll(c.CurrentDir, 0755); err != nil {

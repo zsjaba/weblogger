@@ -46,7 +46,6 @@ func rotate() {
 	if writeBuffer != nil {
 		writeBuffer.mu.Lock()
 		writeBuffer.meta.CurrentSize = 0
-		writeBuffer.meta.RecordsCount = 0
 		writeBuffer.meta.LastTimestamp = ""
 		writeBuffer.saveMeta()
 		writeBuffer.mu.Unlock()

@@ -30,7 +30,6 @@ type WriteBuffer struct {
 type CurrentMeta struct {
 	CurrentSize   int64  `json:"current_size_bytes"`
 	LastTimestamp string `json:"last_timestamp"`
-	RecordsCount  int64  `json:"records_count"`
 }
 
 func NewWriteBuffer(cfg *Config) *WriteBuffer {
@@ -157,10 +156,6 @@ func (wb *WriteBuffer) flushLocked() error {
 		}
 	}
 
-	// Обновляем количество записей
-	recordCount := len(lines)
-	wb.meta.RecordsCount += int64(recordCount)
-
 	// Очищаем буфер
 	wb.buf = wb.buf[:0]
 
@@ -174,7 +169,7 @@ func (wb *WriteBuffer) flushLocked() error {
 
 	wb.saveMeta()
 
-	log.Printf("[BUFFER] === СБРОС ЗАВЕРШЁН, last_timestamp: %s, records: %d ===", wb.meta.LastTimestamp, wb.meta.RecordsCount)
+	log.Printf("[BUFFEf] === СБРОС ЗАВЕРШЁН, last_timestamp: %s", wb.meta.LastTimestamp)
 	return nil
 }
 

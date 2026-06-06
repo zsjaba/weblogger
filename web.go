@@ -321,19 +321,17 @@ func handleFilter(ctx *fasthttp.RequestCtx) {
 func handleStatus(ctx *fasthttp.RequestCtx) {
 	meta := writeBuffer.GetMeta()
 	status := map[string]interface{}{
-		"current_file_size":     meta.CurrentSize,
-		"current_records_count": meta.RecordsCount,
-		"archive_dir":           config.ArchiveDir,
-		"current_dir":           config.CurrentDir,
-		"max_file_size_mb":      config.MaxFileSizeMB,
-		"workers_count":         config.WorkersCount,
-		"auth_mode":             config.AuthMode,
+		"current_file_size": meta.CurrentSize,
+		"archive_dir":       config.ArchiveDir,
+		"current_dir":       config.CurrentDir,
+		"max_file_size_mb":  config.MaxFileSizeMB,
+		"workers_count":     config.WorkersCount,
+		"auth_mode":         config.AuthMode,
 	}
 
 	ctx.SetContentType("application/json; charset=utf-8")
 	json.NewEncoder(ctx).Encode(status)
 }
-
 func handleListArchives(ctx *fasthttp.RequestCtx) {
 	indexPath := filepath.Join(config.ArchiveDir, "index.json")
 	data, err := os.ReadFile(indexPath)
