@@ -44,39 +44,27 @@ func handleIndex(ctx *fasthttp.RequestCtx) {
 }
 
 func handleLogs(ctx *fasthttp.RequestCtx) {
-	log.Printf("[DEBUG] === НАЧАЛО ОБРАБОТКИ ЛОГА ===")
-	log.Printf("[DEBUG] Метод: %s", ctx.Method())
-	log.Printf("[DEBUG] Content-Length: %d", len(ctx.PostBody()))
-	log.Printf("[DEBUG] RemoteAddr: %s", ctx.RemoteAddr())
-
 	if !ctx.IsPost() {
-		log.Printf("[DEBUG] ОШИБКА: метод не POST, а %s", ctx.Method())
 		ctx.Error("Метод не поддерживается", fasthttp.StatusMethodNotAllowed)
 		return
 	}
 
 	body := ctx.PostBody()
 
-	// Проверка валидности JSON
 	var testJson interface{}
 	if err := json.Unmarshal(body, &testJson); err != nil {
-		log.Printf("[DEBUG] ОШИБКА: тело не является валидным JSON: %v", err)
 		ctx.Error("Неверный формат JSON", fasthttp.StatusBadRequest)
 		return
 	}
 
-	// ОПРЕДЕЛЯЕМ, МАССИВ ЭТО ИЛИ ОБЪЕКТ, И МИНИФИЦИРУЕМ
 	isArray := len(body) > 0 && body[0] == '['
-	log.Printf("[DEBUG] Это массив? %v", isArray)
 
 	if isArray {
 		var entries []LogEntry
 		if err := json.Unmarshal(body, &entries); err != nil {
-			log.Printf("[DEBUG] ОШИБКА распарса массива: %v", err)
 			ctx.Error("Неверный формат массива JSON", fasthttp.StatusBadRequest)
 			return
 		}
-		log.Printf("[DEBUG] Получен массив из %d объектов", len(entries))
 
 		if config.AuthMode == "whitelist" && len(entries) > 0 {
 			allowed := false
@@ -87,22 +75,17 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 				}
 			}
 			if !allowed {
-				log.Printf("[DEBUG] ОТКЛОНЕНО: источник '%s' не в белом списке", entries[0].Source)
 				ctx.Error("Источник не авторизован", fasthttp.StatusForbidden)
 				return
 			}
 		}
 
-		for i, entry := range entries {
-			// МИНИФИЦИРУЕМ КАЖДЫЙ ОБЪЕКТ (удаляем лишние пробелы и переносы строк)
+		for _, entry := range entries {
 			compactBody, err := json.Marshal(entry)
 			if err != nil {
-				log.Printf("[DEBUG] ОШИБКА маршала объекта %d: %v", i, err)
 				continue
 			}
-			log.Printf("[DEBUG] Добавляю объект %d: %s", i, string(compactBody))
 			if err := writeBuffer.Append(compactBody); err != nil {
-				log.Printf("[DEBUG] ОШИБКА добавления объекта %d: %v", i, err)
 				ctx.Error("Ошибка записи", fasthttp.StatusInternalServerError)
 				return
 			}
@@ -110,7 +93,6 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 	} else {
 		var entry LogEntry
 		if err := json.Unmarshal(body, &entry); err != nil {
-			log.Printf("[DEBUG] ОШИБКА: не удалось распарсить как объект: %v", err)
 			ctx.Error("Неверный формат JSON", fasthttp.StatusBadRequest)
 			return
 		}
@@ -124,22 +106,17 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 				}
 			}
 			if !allowed {
-				log.Printf("[DEBUG] ОТКЛОНЕНО: источник '%s' не в белом списке", entry.Source)
 				ctx.Error("Источник не авторизован", fasthttp.StatusForbidden)
 				return
 			}
 		}
 
-		// МИНИФИЦИРУЕМ ОБЪЕКТ (удаляем лишние пробелы и переносы строк)
 		compactBody, err := json.Marshal(entry)
 		if err != nil {
-			log.Printf("[DEBUG] ОШИБКА маршала объекта: %v", err)
 			ctx.Error("Ошибка форматирования JSON", fasthttp.StatusInternalServerError)
 			return
 		}
-		log.Printf("[DEBUG] Добавляю одиночный объект (минифицированный): %s", string(compactBody))
 		if err := writeBuffer.Append(compactBody); err != nil {
-			log.Printf("[DEBUG] ОШИБКА добавления: %v", err)
 			ctx.Error("Ошибка записи", fasthttp.StatusInternalServerError)
 			return
 		}
@@ -147,8 +124,8 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 
 	ctx.SetStatusCode(fasthttp.StatusOK)
 	ctx.Write([]byte(`{"status":"ok"}`))
-	log.Printf("[DEBUG] === ЛОГ УСПЕШНО ПРИНЯТ ===")
 }
+
 func handleFilter(ctx *fasthttp.RequestCtx) {
 	startTimeAll := time.Now()
 
@@ -201,14 +178,12 @@ func handleFilter(ctx *fasthttp.RequestCtx) {
 
 	duration := time.Since(startTimeAll)
 
-	// Сортировка по умолчанию - по времени (новые сверху)
 	sort.Slice(entries, func(i, j int) bool {
 		ti, _ := time.Parse(time.RFC3339, entries[i].Timestamp)
 		tj, _ := time.Parse(time.RFC3339, entries[j].Timestamp)
 		return ti.After(tj)
 	})
 
-	// Параметры пагинации и сортировки
 	page := 1
 	pageSize := 100
 	sortBy := string(ctx.QueryArgs().Peek("sort_by"))
@@ -227,7 +202,6 @@ func handleFilter(ctx *fasthttp.RequestCtx) {
 		page = 1
 	}
 
-	// Сортировка по запросу пользователя
 	if sortBy != "" {
 		switch sortBy {
 		case "timestamp":
@@ -259,7 +233,6 @@ func handleFilter(ctx *fasthttp.RequestCtx) {
 
 	total := len(entries)
 
-	// Обработка pageSize == -1 (показать все записи одной страницей)
 	if pageSize == -1 {
 		response := map[string]interface{}{
 			"data":        entries,
