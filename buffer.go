@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -101,6 +103,19 @@ func (wb *WriteBuffer) flushLocked() error {
 		log.Printf("[BUFFER] Буфер пуст, сброс не требуется")
 		return nil
 	}
+	// ПРОВЕРКА СВОБОДНОГО МЕСТА НА ДИСКЕ
+	freeSpace, err := getFreeSpace(wb.config.CurrentDir)
+	if err != nil {
+		log.Printf("[BUFFER] НЕ УДАЛОСЬ ПРОВЕРИТЬ МЕСТО НА ДИСКЕ: %v", err)
+	} else {
+		// Минимально необходимое место: размер буфера + 10 МБ запаса
+		requiredSpace := uint64(len(wb.buf)) + 10*1024*1024
+		if freeSpace < requiredSpace {
+			log.Printf("[BUFFER] ОШИБКА: НЕДОСТАТОЧНО МЕСТА НА ДИСКЕ (свободно: %d байт, требуется: %d байт)", freeSpace, requiredSpace)
+			return fmt.Errorf("недостаточно дискового пространства: свободно %d байт", freeSpace)
+		}
+		log.Printf("[BUFFER] Свободное место на диске: %d байт", freeSpace)
+	}
 
 	log.Printf("[BUFFER] === НАЧАЛО СБРОСА, размер буфера: %d байт ===", len(wb.buf))
 
@@ -182,4 +197,15 @@ func (wb *WriteBuffer) GetMeta() *CurrentMeta {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
 	return wb.meta
+}
+
+// getFreeSpace возвращает свободное место в байтах для указанной директории
+func getFreeSpace(path string) (uint64, error) {
+	var stat unix.Statfs_t
+	if err := unix.Statfs(path, &stat); err != nil {
+		return 0, err
+	}
+	// свободное место = свободные блоки * размер блока
+	free := stat.Bavail * uint64(stat.Bsize)
+	return free, nil
 }

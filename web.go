@@ -56,7 +56,6 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 	}
 
 	body := ctx.PostBody()
-	log.Printf("[DEBUG] Тело запроса (первые 500 байт): %s", string(body[:min(len(body), 500)]))
 
 	// Проверка валидности JSON
 	var testJson interface{}
@@ -65,9 +64,8 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 		ctx.Error("Неверный формат JSON", fasthttp.StatusBadRequest)
 		return
 	}
-	log.Printf("[DEBUG] JSON валиден")
 
-	// Определяем, массив это или объект
+	// ОПРЕДЕЛЯЕМ, МАССИВ ЭТО ИЛИ ОБЪЕКТ, И МИНИФИЦИРУЕМ
 	isArray := len(body) > 0 && body[0] == '['
 	log.Printf("[DEBUG] Это массив? %v", isArray)
 
@@ -96,13 +94,14 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 		}
 
 		for i, entry := range entries {
-			entryBody, err := json.Marshal(entry)
+			// МИНИФИЦИРУЕМ КАЖДЫЙ ОБЪЕКТ (удаляем лишние пробелы и переносы строк)
+			compactBody, err := json.Marshal(entry)
 			if err != nil {
 				log.Printf("[DEBUG] ОШИБКА маршала объекта %d: %v", i, err)
 				continue
 			}
-			log.Printf("[DEBUG] Добавляю объект %d: %s", i, string(entryBody))
-			if err := writeBuffer.Append(entryBody); err != nil {
+			log.Printf("[DEBUG] Добавляю объект %d: %s", i, string(compactBody))
+			if err := writeBuffer.Append(compactBody); err != nil {
 				log.Printf("[DEBUG] ОШИБКА добавления объекта %d: %v", i, err)
 				ctx.Error("Ошибка записи", fasthttp.StatusInternalServerError)
 				return
@@ -131,8 +130,15 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 			}
 		}
 
-		log.Printf("[DEBUG] Добавляю одиночный объект: %s", string(body))
-		if err := writeBuffer.Append(body); err != nil {
+		// МИНИФИЦИРУЕМ ОБЪЕКТ (удаляем лишние пробелы и переносы строк)
+		compactBody, err := json.Marshal(entry)
+		if err != nil {
+			log.Printf("[DEBUG] ОШИБКА маршала объекта: %v", err)
+			ctx.Error("Ошибка форматирования JSON", fasthttp.StatusInternalServerError)
+			return
+		}
+		log.Printf("[DEBUG] Добавляю одиночный объект (минифицированный): %s", string(compactBody))
+		if err := writeBuffer.Append(compactBody); err != nil {
 			log.Printf("[DEBUG] ОШИБКА добавления: %v", err)
 			ctx.Error("Ошибка записи", fasthttp.StatusInternalServerError)
 			return
@@ -143,7 +149,6 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 	ctx.Write([]byte(`{"status":"ok"}`))
 	log.Printf("[DEBUG] === ЛОГ УСПЕШНО ПРИНЯТ ===")
 }
-
 func handleFilter(ctx *fasthttp.RequestCtx) {
 	startTimeAll := time.Now()
 
