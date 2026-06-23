@@ -3,18 +3,27 @@ package main
 import (
 	"bufio"
 	"compress/gzip"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/valyala/fasthttp"
 )
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+// FieldValidator выполняет валидацию полей
+type FieldValidator struct{}
 
 type FilterRequest struct {
 	StartTime  string   `json:"start_time"`
@@ -31,8 +40,159 @@ type LogEntry struct {
 	Fields    map[string]interface{} `json:"fields,omitempty"`
 }
 
+func NewFieldValidator() *FieldValidator {
+	return &FieldValidator{}
+}
+
+func (v *FieldValidator) ValidateAndSanitize(fields map[string]interface{}) (map[string]interface{}, error) {
+	// Если валидация выключена или нет конфигурации полей, возвращаем как есть
+	if !config.StrictFieldValidation || len(config.FieldsConfig) == 0 {
+		return fields, nil
+	}
+
+	result := make(map[string]interface{})
+	var errors []string
+
+	for key, value := range fields {
+		fieldConfig, exists := config.FieldsConfig[key]
+
+		if !exists {
+			// Поле отсутствует в справочнике
+			action := config.DefaultUnknownAction
+
+			switch action {
+			case "reject":
+				return nil, fmt.Errorf("неизвестное поле '%s' отклонено (справочник полей)", key)
+			case "drop":
+				continue // просто игнорируем поле
+			case "keep":
+				fallthrough
+			default:
+				// Сохраняем как есть или с префиксом
+				if config.UnknownPrefix != "" {
+					newKey := config.UnknownPrefix + key
+					result[newKey] = value
+					log.Printf("[VALIDATOR] Поле '%s' сохранено как '%s'", key, newKey)
+				} else {
+					result[key] = value
+				}
+			}
+			continue
+		}
+
+		// Проверяем тип поля
+		validatedValue, err := v.validateType(value, fieldConfig.Type, key)
+		if err != nil {
+			if fieldConfig.Required {
+				return nil, fmt.Errorf("поле '%s' обязательно: %w", key, err)
+			}
+			// Если поле не обязательное, пропускаем его (не добавляем в результат)
+			log.Printf("[VALIDATOR] Поле '%s' пропущено из-за несоответствия типа: %v", key, err)
+			continue
+		}
+
+		result[key] = validatedValue
+	}
+
+	// Проверяем наличие обязательных полей
+	for key, fieldConfig := range config.FieldsConfig {
+		if fieldConfig.Required {
+			if _, exists := result[key]; !exists {
+				// Проверяем в оригинальных полях
+				if _, exists := fields[key]; !exists {
+					errors = append(errors, fmt.Sprintf("обязательное поле '%s' отсутствует", key))
+				}
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return nil, fmt.Errorf("ошибки валидации: %s", strings.Join(errors, "; "))
+	}
+
+	return result, nil
+}
+
+func (v *FieldValidator) validateType(value interface{}, expectedType FieldType, fieldName string) (interface{}, error) {
+	switch expectedType {
+	case FieldTypeString:
+		switch v := value.(type) {
+		case string:
+			return v, nil
+		case float64, int, int64:
+			return fmt.Sprintf("%v", v), nil
+		case bool:
+			return fmt.Sprintf("%t", v), nil
+		default:
+			return nil, fmt.Errorf("ожидается строка, получен %T", value)
+		}
+
+	case FieldTypeInteger:
+		switch v := value.(type) {
+		case float64:
+			if v == float64(int64(v)) {
+				return int64(v), nil
+			}
+			return nil, fmt.Errorf("значение %v не является целым числом", v)
+		case int:
+			return int64(v), nil
+		case int64:
+			return v, nil
+		case string:
+			if intVal, err := strconv.ParseInt(v, 10, 64); err == nil {
+				return intVal, nil
+			}
+			return nil, fmt.Errorf("не удалось преобразовать '%s' в целое число", v)
+		default:
+			return nil, fmt.Errorf("ожидается целое число, получен %T", value)
+		}
+
+	case FieldTypeFloat:
+		switch v := value.(type) {
+		case float64:
+			return v, nil
+		case int:
+			return float64(v), nil
+		case int64:
+			return float64(v), nil
+		case string:
+			if floatVal, err := strconv.ParseFloat(v, 64); err == nil {
+				return floatVal, nil
+			}
+			return nil, fmt.Errorf("не удалось преобразовать '%s' в число с плавающей точкой", v)
+		default:
+			return nil, fmt.Errorf("ожидается число с плавающей точкой, получен %T", value)
+		}
+
+	case FieldTypeBoolean:
+		switch v := value.(type) {
+		case bool:
+			return v, nil
+		case string:
+			lowerV := strings.ToLower(v)
+			if lowerV == "true" || lowerV == "1" {
+				return true, nil
+			}
+			if lowerV == "false" || lowerV == "0" {
+				return false, nil
+			}
+			return nil, fmt.Errorf("не удалось преобразовать '%s' в логическое значение (ожидается true/false/1/0)", v)
+		case float64:
+			return v != 0, nil
+		case int, int64:
+			val := reflect.ValueOf(v).Int()
+			return val != 0, nil
+		default:
+			return nil, fmt.Errorf("ожидается логическое значение, получен %T", value)
+		}
+
+	default:
+		return nil, fmt.Errorf("неизвестный тип '%s' для поля '%s'", expectedType, fieldName)
+	}
+}
+
 func handleIndex(ctx *fasthttp.RequestCtx) {
-	tmpl, err := template.ParseFiles("templates/index.html")
+	tmpl, err := template.ParseFS(templateFS, "templates/index.html")
 	if err != nil {
 		ctx.Error("Ошибка загрузки шаблона", fasthttp.StatusInternalServerError)
 		return
@@ -57,6 +217,7 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	validator := NewFieldValidator()
 	isArray := len(body) > 0 && body[0] == '['
 
 	if isArray {
@@ -66,20 +227,34 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 			return
 		}
 
-		if config.AuthMode == "whitelist" && len(entries) > 0 {
-			allowed := false
-			for _, src := range config.AllowedSources {
-				if src == entries[0].Source {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				ctx.Error("Источник не авторизован", fasthttp.StatusForbidden)
+		// Валидация и whitelist проверка
+		for i, entry := range entries {
+			// Валидация полей
+			validatedFields, err := validator.ValidateAndSanitize(entry.Fields)
+			if err != nil {
+				ctx.Error(fmt.Sprintf("Ошибка валидации полей в записи %d: %v", i, err),
+					fasthttp.StatusBadRequest)
 				return
+			}
+			entries[i].Fields = validatedFields
+
+			// Проверка источника
+			if config.AuthMode == "whitelist" {
+				allowed := false
+				for _, src := range config.AllowedSources {
+					if src == entry.Source {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					ctx.Error("Источник не авторизован", fasthttp.StatusForbidden)
+					return
+				}
 			}
 		}
 
+		// Запись валидированных записей
 		for _, entry := range entries {
 			compactBody, err := json.Marshal(entry)
 			if err != nil {
@@ -97,6 +272,16 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 			return
 		}
 
+		// Валидация полей
+		validatedFields, err := validator.ValidateAndSanitize(entry.Fields)
+		if err != nil {
+			ctx.Error(fmt.Sprintf("Ошибка валидации полей: %v", err),
+				fasthttp.StatusBadRequest)
+			return
+		}
+		entry.Fields = validatedFields
+
+		// Проверка источника
 		if config.AuthMode == "whitelist" {
 			allowed := false
 			for _, src := range config.AllowedSources {
@@ -125,7 +310,6 @@ func handleLogs(ctx *fasthttp.RequestCtx) {
 	ctx.SetStatusCode(fasthttp.StatusOK)
 	ctx.Write([]byte(`{"status":"ok"}`))
 }
-
 func handleFilter(ctx *fasthttp.RequestCtx) {
 	startTimeAll := time.Now()
 

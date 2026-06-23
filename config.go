@@ -7,29 +7,66 @@ import (
 	"os"
 )
 
+type FieldType string
+
+const (
+	FieldTypeString  FieldType = "string"
+	FieldTypeInteger FieldType = "integer"
+	FieldTypeFloat   FieldType = "float"
+	FieldTypeBoolean FieldType = "boolean"
+)
+
+type FieldConfig struct {
+	Type          FieldType `json:"type"`
+	Required      bool      `json:"required"`
+	UnknownAction string    `json:"unknown_action"` // reject, keep, drop
+}
 type Config struct {
-	MaxFileSizeMB    int      `json:"max_file_size_mb"`
-	CheckIntervalSec int      `json:"check_interval_sec"`
-	CurrentDir       string   `json:"current_dir"`
-	ArchiveDir       string   `json:"archive_dir"`
-	WorkersCount     int      `json:"workers_count"`
-	AuthMode         string   `json:"auth_mode"`
-	AllowedSources   []string `json:"allowed_sources"`
+	MaxFileSizeMB         int                    `json:"max_file_size_mb"`
+	CheckIntervalSec      int                    `json:"check_interval_sec"`
+	CurrentDir            string                 `json:"current_dir"`
+	ArchiveDir            string                 `json:"archive_dir"`
+	WorkersCount          int                    `json:"workers_count"`
+	AuthMode              string                 `json:"auth_mode"`
+	AllowedSources        []string               `json:"allowed_sources"`
+	FieldsConfig          map[string]FieldConfig `json:"fields_config"`          // Справочник полей
+	DefaultUnknownAction  string                 `json:"default_unknown_action"` // reject, keep, drop
+	UnknownPrefix         string                 `json:"unknown_prefix"`
+	StrictFieldValidation bool                   `json:"strict_field_validation"` // Включить/выключить валидацию
 }
 
 // DefaultConfig возвращает конфигурацию со значениями по умолчанию
 func DefaultConfig() *Config {
 	return &Config{
-		MaxFileSizeMB:    100,
-		CheckIntervalSec: 30,
-		CurrentDir:       "./logs/current",
-		ArchiveDir:       "./logs/archive",
-		WorkersCount:     3,
-		AuthMode:         "whitelist",
-		AllowedSources: []string{
-			"web-server-01",
-			"db-server-02",
-			"app-server-03",
+		MaxFileSizeMB:         100,
+		CheckIntervalSec:      30,
+		CurrentDir:            "./logs/current",
+		ArchiveDir:            "./logs/archive",
+		WorkersCount:          3,
+		AuthMode:              "whitelist",
+		AllowedSources:        []string{"web-server-01", "db-server-02", "app-server-03"},
+		StrictFieldValidation: false, // По умолчанию выключено для обратной совместимости
+		DefaultUnknownAction:  "keep",
+		UnknownPrefix:         "_unknown_",
+		FieldsConfig: map[string]FieldConfig{
+			// Примеры полей (раскомментировать при необходимости)
+			"user_id": {
+				Type:          FieldTypeInteger,
+				Required:      false,
+				UnknownAction: "reject",
+			},
+			"response_time_ms": {
+				Type:     FieldTypeFloat,
+				Required: false,
+			},
+			"is_error": {
+				Type:     FieldTypeBoolean,
+				Required: false,
+			},
+			"endpoint": {
+				Type:     FieldTypeString,
+				Required: true,
+			},
 		},
 	}
 }
@@ -115,3 +152,4 @@ func ValidateConfig(c *Config) error {
 
 	return nil
 }
+
